@@ -42,4 +42,5 @@ def run_command(command: str) -> str:
     return f"exit {r.returncode}\n{r.stdout}{r.stderr}"[-8000:]
 
 print(f"https://{os.environ['CODESPACE_NAME']}-8000.app.github.dev/{KEY}/mcp")
+Path("url.txt").write_text(f"https://{os.environ['CODESPACE_NAME']}-8000.app.github.dev/{KEY}/mcp")
 mcp.run(transport="streamable-http")
