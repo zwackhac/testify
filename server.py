@@ -11,7 +11,7 @@ ROOT.mkdir(exist_ok=True)
 mcp = FastMCP("Astra APK Tester")
 
 def safe_file(name: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", name, re.IGNORECASE):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name, re.IGNORECASE):
         raise ValueError("APK filename must contain only letters, numbers, dot, underscore or dash.")
     path = (ROOT / name).resolve()
     if path.parent != ROOT:
@@ -58,7 +58,7 @@ def inspect_apk(filename: str) -> str:
             names = z.namelist()
             checks.append("ZIP integrity: " + ("PASS" if bad is None else f"FAIL ({bad})"))
             checks.append(f"Entries: {len(names)}")
-            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\\.dex', n))}")
+            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\.dex', n))}")
             abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and len(n.split("/")) > 2})
             checks.append("Native ABIs: " + (", ".join(abis) if abis else "none found"))
             manifest = "AndroidManifest.xml" in names
