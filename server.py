@@ -58,6 +58,22 @@ async def dashboard(request):
     return HTMLResponse(page.read_text(encoding="utf-8"))
 
 
+@mcp.custom_route("/api/upload", methods=["POST"])
+async def api_upload(request):
+    filename = request.query_params.get("filename", "")
+    try:
+        path = safe_file(filename)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    raw = await request.body()
+    if not raw or len(raw) > 500 * 1024 * 1024:
+        return JSONResponse({"error": "Upload must be between 1 byte and 500 MB."}, status_code=413)
+    if not raw.startswith(b"PK"):
+        return JSONResponse({"error": "The uploaded file does not look like an APK/ZIP archive."}, status_code=400)
+    path.write_bytes(raw)
+    return JSONResponse({"ok": True, "name": filename, "bytes": len(raw)})
+
+
 @mcp.custom_route("/api/status", methods=["GET"])
 async def api_status(request):
     adb = shutil.which("adb")
