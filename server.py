@@ -14,7 +14,7 @@ mcp = FastMCP("Astra APK Tester")
 
 
 def safe_file(name: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", name, re.IGNORECASE):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name, re.IGNORECASE):
         raise ValueError("APK filename must contain only letters, numbers, dot, underscore or dash.")
     path = (ROOT / name).resolve()
     if path.parent != ROOT:
@@ -25,7 +25,7 @@ def safe_file(name: str) -> Path:
 def run(args: list[str], timeout: int = 90) -> str:
     try:
         p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        return f"exit={p.returncode}\\n{p.stdout}\\n{p.stderr}"[-12000:]
+        return f"exit={p.returncode}\n{p.stdout}\n{p.stderr}"[-12000:]
     except FileNotFoundError:
         return f"Required command not found: {args[0]}"
     except subprocess.TimeoutExpired:
@@ -88,7 +88,7 @@ async def api_screenshot(request):
     output, error = adb_command("exec-out", "screencap", "-p", timeout=20)
     if output is None:
         return JSONResponse({"error": error or "No screenshot available. Connect an authorized ADB device."}, status_code=503)
-    if not output.startswith(b"\\x89PNG"):
+    if not output.startswith(b"\x89PNG"):
         return JSONResponse({"error": "ADB did not return a valid PNG screenshot."}, status_code=502)
     return Response(output, media_type="image/png", headers={"Cache-Control": "no-store"})
 
@@ -134,13 +134,13 @@ def inspect_apk(filename: str) -> str:
             names = z.namelist()
             checks.append("ZIP integrity: " + ("PASS" if bad is None else f"FAIL ({bad})"))
             checks.append(f"Entries: {len(names)}")
-            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\\.dex', n))}")
+            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\.dex', n))}")
             abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and len(n.split("/")) > 2})
             checks.append("Native ABIs: " + (", ".join(abis) if abis else "none found"))
             manifest = "AndroidManifest.xml" in names
             checks.append("AndroidManifest.xml: " + ("present" if manifest else "MISSING"))
             if not manifest:
-                return "\\n".join(checks)
+                return "\n".join(checks)
     except Exception as e:
         return f"APK read failed: {type(e).__name__}: {e}"
     try:
@@ -158,7 +158,7 @@ def inspect_apk(filename: str) -> str:
         if aapt:
             checks.append(run([aapt, "dump", "badging", str(path)], 30))
     checks.append("Device install/launch: NOT RUN (connect an authorized ADB device/emulator and use install_launch_test).")
-    return "\\n".join(checks)
+    return "\n".join(checks)
 
 
 @mcp.tool()
@@ -176,7 +176,7 @@ def device_screenshot() -> str:
     output, error = adb_command("exec-out", "screencap", "-p", timeout=20)
     if output is None:
         return error
-    if not output.startswith(b"\\x89PNG"):
+    if not output.startswith(b"\x89PNG"):
         return "ADB did not return a valid PNG screenshot."
     return base64.b64encode(output).decode("ascii")
 
@@ -201,20 +201,20 @@ def install_launch_test(filename: str) -> str:
     serial = os.environ.get("ANDROID_SERIAL")
     prefix = [adb] + (["-s", serial] if serial else [])
     devices = run(prefix + ["devices"], 20)
-    if "device\\n" not in devices and "\\tdevice" not in devices:
-        return "No authorized Android device/emulator detected.\\n" + devices
+    if "device\n" not in devices and "\tdevice" not in devices:
+        return "No authorized Android device/emulator detected.\n" + devices
     install = run(prefix + ["install", "-r", str(path)], 180)
     if "Success" not in install:
-        return "INSTALL FAILED\\n" + install
+        return "INSTALL FAILED\n" + install
     try:
         from androguard.core.apk import APK
         package = APK(str(path)).get_package()
         if not package:
             return "Install succeeded, but package name could not be read."
         launch = run(prefix + ["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], 45)
-        return "INSTALL SUCCEEDED\\n" + launch
+        return "INSTALL SUCCEEDED\n" + launch
     except Exception as e:
-        return "Install succeeded; launch step failed to resolve package: " + str(e) + "\\n" + install
+        return "Install succeeded; launch step failed to resolve package: " + str(e) + "\n" + install
 
 
 print("Astra APK Tester MCP server starting")
