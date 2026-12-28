@@ -36,9 +36,9 @@ def adb_command(*args: str, timeout: int = 30):
     adb = shutil.which("adb")
     if not adb:
         return None, "ADB is not installed in this Codespace."
-    serial = os.environ.get("ANDROID_SERIAL")
+    serial = os.environ.get("ANDROID_SERIAL") or os.environ.get("ANDROID_ADB_TARGET")
     command = [adb]
-    if serial:
+    if serial and args and args[0] not in {"devices", "connect", "disconnect"}:
         command += ["-s", serial]
     command += list(args)
     try:
@@ -74,6 +74,41 @@ async def api_upload(request):
     return JSONResponse({"ok": True, "name": filename, "bytes": len(raw)})
 
 
+
+@mcp.custom_route("/api/emulator/connect", methods=["POST"])
+async def api_emulator_connect(request):
+    target = os.environ.get("ANDROID_ADB_TARGET", "").strip()
+    if not target:
+        return JSONResponse({"ok": False, "error": "Set ANDROID_ADB_TARGET to your cloud emulator ADB address (host:port) in Codespaces secrets or environment."}, status_code=400)
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}", target):
+        return JSONResponse({"ok": False, "error": "ANDROID_ADB_TARGET must be a host:port or [IPv6]:port address."}, status_code=400)
+    port = int(target.rsplit(":", 1)[1])
+    if not 1 <= port <= 65535:
+        return JSONResponse({"ok": False, "error": "ADB target port must be between 1 and 65535."}, status_code=400)
+    adb = shutil.which("adb")
+    if not adb:
+        return JSONResponse({"ok": False, "error": "ADB is not installed in this Codespace."}, status_code=503)
+    try:
+        result = subprocess.run([adb, "connect", target], cwd=ROOT, capture_output=True, text=True, timeout=20)
+        output = (result.stdout + result.stderr).strip()
+        ok = result.returncode == 0 and ("connected to" in output.lower() or "already connected" in output.lower())
+        return JSONResponse({"ok": ok, "target": target, "message": output or f"adb connect exited with {result.returncode}"}, status_code=200 if ok else 502)
+    except subprocess.TimeoutExpired:
+        return JSONResponse({"ok": False, "error": "Timed out connecting to cloud emulator ADB endpoint."}, status_code=504)
+
+
+@mcp.custom_route("/api/emulator/disconnect", methods=["POST"])
+async def api_emulator_disconnect(request):
+    target = os.environ.get("ANDROID_ADB_TARGET", "").strip()
+    if not target:
+        return JSONResponse({"ok": False, "error": "ANDROID_ADB_TARGET is not configured."}, status_code=400)
+    adb = shutil.which("adb")
+    if not adb:
+        return JSONResponse({"ok": False, "error": "ADB is not installed."}, status_code=503)
+    result = subprocess.run([adb, "disconnect", target], cwd=ROOT, capture_output=True, text=True, timeout=15)
+    return JSONResponse({"ok": result.returncode == 0, "message": (result.stdout + result.stderr).strip()})
+
+
 @mcp.custom_route("/api/status", methods=["GET"])
 async def api_status(request):
     adb = shutil.which("adb")
@@ -87,9 +122,12 @@ async def api_status(request):
             if len(parts) >= 2:
                 devices.append({"serial": parts[0], "state": parts[1], "details": " ".join(parts[2:])})
     connected = any(d["state"] == "device" for d in devices)
+    target = os.environ.get("ANDROID_ADB_TARGET", "").strip()
+    target_connected = any(d["serial"] == target and d["state"] == "device" for d in devices) if target else False
     return JSONResponse({
-        "adb": True, "connected": connected, "devices": devices,
-        "message": error or ("Authorized Android device/emulator connected." if connected else "No authorized Android device/emulator connected.")
+        "adb": True, "connected": connected, "target": target or None,
+        "target_configured": bool(target), "target_connected": target_connected, "devices": devices,
+        "message": error or ("Cloud emulator connected." if target_connected else ("ADB device/emulator connected." if connected else ("Cloud emulator target configured but not connected." if target else "No authorized Android device/emulator connected. Configure ANDROID_ADB_TARGET for a cloud emulator.")))
     })
 
 
@@ -214,7 +252,7 @@ def install_launch_test(filename: str) -> str:
     adb = shutil.which("adb")
     if not adb:
         return "ADB is not installed. Live install/launch test unavailable; run inspect_apk for static checks."
-    serial = os.environ.get("ANDROID_SERIAL")
+    serial = os.environ.get("ANDROID_SERIAL") or os.environ.get("ANDROID_ADB_TARGET")
     prefix = [adb] + (["-s", serial] if serial else [])
     devices = run(prefix + ["devices"], 20)
     if "device\n" not in devices and "\tdevice" not in devices:
