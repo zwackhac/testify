@@ -5,6 +5,36 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import json
+import urllib.error
+import urllib.request
+
+EMULY_BASE = os.environ.get("EMULY_BASE_URL", "https://emuly.xyz").rstrip("/")
+
+
+def emuly_request(method: str, path: str, payload=None, timeout: int = 45):
+    token = os.environ.get("EMULY_API_KEY", "").strip()
+    if not token:
+        return None, "EMULY_API_KEY is not configured in Codespaces secrets."
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(
+        EMULY_BASE + path,
+        data=data,
+        method=method,
+        headers={"Authorization": "Bearer " + token, "Accept": "application/json",
+                 "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return (response.read(), response.headers.get("Content-Type", "")), ""
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(4000).decode("utf-8", "replace")
+        return None, f"Emuly API HTTP {exc.code}: {detail}"
+    except Exception as exc:
+        return None, f"Emuly API request failed: {type(exc).__name__}: {exc}"
+
+
+
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
@@ -129,6 +159,56 @@ async def api_status(request):
         "target_configured": bool(target), "target_connected": target_connected, "devices": devices,
         "message": error or ("Cloud emulator connected." if target_connected else ("ADB device/emulator connected." if connected else ("Cloud emulator target configured but not connected." if target else "No authorized Android device/emulator connected. Configure ANDROID_ADB_TARGET for a cloud emulator.")))
     })
+
+
+
+@mcp.custom_route("/api/emuly/phones", methods=["GET"])
+async def api_emuly_phones(request):
+    result, error = emuly_request("GET", "/v1/phones")
+    if result is None:
+        return JSONResponse({"error": error}, status_code=503)
+    raw, content_type = result
+    try:
+        return JSONResponse(json.loads(raw))
+    except Exception:
+        return JSONResponse({"error": "Emuly returned an unreadable response."}, status_code=502)
+
+
+@mcp.custom_route("/api/emuly/phones", methods=["POST"])
+async def api_emuly_create_phone(request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    payload = {}
+    if "idle_timeout_min" in body:
+        payload["idle_timeout_min"] = max(10, min(int(body["idle_timeout_min"]), 240))
+    if body.get("device_preset") in {"generic", "pixel_9", "pixel_9_pro", "small_phone", "galaxy_size", "pixel_tablet"}:
+        payload["device_preset"] = body["device_preset"]
+    if "play_store" in body:
+        payload["play_store"] = bool(body["play_store"])
+    result, error = emuly_request("POST", "/v1/phones", payload, timeout=90)
+    if result is None:
+        return JSONResponse({"error": error}, status_code=502)
+    raw, content_type = result
+    try:
+        return JSONResponse(json.loads(raw), status_code=201)
+    except Exception:
+        return JSONResponse({"error": "Emuly returned an unreadable response."}, status_code=502)
+
+
+@mcp.custom_route("/api/emuly/screenshot", methods=["GET"])
+async def api_emuly_screenshot(request):
+    phone_id = request.query_params.get("id", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{4,100}", phone_id):
+        return JSONResponse({"error": "Select a valid Emuly phone ID first."}, status_code=400)
+    result, error = emuly_request("GET", f"/v1/phones/{phone_id}/screenshot?scale=0.75", timeout=45)
+    if result is None:
+        return JSONResponse({"error": error}, status_code=503)
+    raw, content_type = result
+    if not raw.startswith(b"\x89PNG"):
+        return JSONResponse({"error": "Emuly did not return a PNG screenshot."}, status_code=502)
+    return Response(raw, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @mcp.custom_route("/api/apks", methods=["GET"])
