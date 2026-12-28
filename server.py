@@ -4,33 +4,108 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+
 from mcp.server.fastmcp import FastMCP
+from starlette.responses import HTMLResponse, JSONResponse, Response
 
 ROOT = Path("app").resolve()
 ROOT.mkdir(exist_ok=True)
 mcp = FastMCP("Astra APK Tester")
 
+
 def safe_file(name: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+\.apk", name, re.IGNORECASE):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\\.apk", name, re.IGNORECASE):
         raise ValueError("APK filename must contain only letters, numbers, dot, underscore or dash.")
     path = (ROOT / name).resolve()
     if path.parent != ROOT:
         raise ValueError("Invalid APK path.")
     return path
 
+
 def run(args: list[str], timeout: int = 90) -> str:
     try:
         p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        return f"exit={p.returncode}\n{p.stdout}\n{p.stderr}"[-12000:]
+        return f"exit={p.returncode}\\n{p.stdout}\\n{p.stderr}"[-12000:]
     except FileNotFoundError:
         return f"Required command not found: {args[0]}"
     except subprocess.TimeoutExpired:
         return f"Command timed out after {timeout}s: {' '.join(args)}"
 
+
+def adb_command(*args: str, timeout: int = 30):
+    adb = shutil.which("adb")
+    if not adb:
+        return None, "ADB is not installed in this Codespace."
+    serial = os.environ.get("ANDROID_SERIAL")
+    command = [adb]
+    if serial:
+        command += ["-s", serial]
+    command += list(args)
+    try:
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=timeout)
+        if result.returncode:
+            return None, (result.stderr or result.stdout).decode("utf-8", "replace")[-4000:]
+        return result.stdout, ""
+    except subprocess.TimeoutExpired:
+        return None, f"ADB command timed out after {timeout}s."
+
+
+@mcp.custom_route("/", methods=["GET"])
+async def dashboard(request):
+    page = ROOT / "dashboard.html"
+    if not page.is_file():
+        return HTMLResponse("<h1>Astra APK Tester</h1><p>Dashboard file is missing.</p>", status_code=404)
+    return HTMLResponse(page.read_text(encoding="utf-8"))
+
+
+@mcp.custom_route("/api/status", methods=["GET"])
+async def api_status(request):
+    adb = shutil.which("adb")
+    if not adb:
+        return JSONResponse({"adb": False, "connected": False, "message": "ADB is not installed. Static APK inspection remains available."})
+    output, error = adb_command("devices", "-l")
+    devices = []
+    if output is not None:
+        for line in output.decode("utf-8", "replace").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 2:
+                devices.append({"serial": parts[0], "state": parts[1], "details": " ".join(parts[2:])})
+    connected = any(d["state"] == "device" for d in devices)
+    return JSONResponse({
+        "adb": True, "connected": connected, "devices": devices,
+        "message": error or ("Authorized Android device/emulator connected." if connected else "No authorized Android device/emulator connected.")
+    })
+
+
+@mcp.custom_route("/api/apks", methods=["GET"])
+async def api_apks(request):
+    files = [{"name": p.name, "bytes": p.stat().st_size} for p in sorted(ROOT.glob("*.apk")) if p.is_file()]
+    return JSONResponse({"apks": files})
+
+
+@mcp.custom_route("/api/screenshot", methods=["GET"])
+async def api_screenshot(request):
+    output, error = adb_command("exec-out", "screencap", "-p", timeout=20)
+    if output is None:
+        return JSONResponse({"error": error or "No screenshot available. Connect an authorized ADB device."}, status_code=503)
+    if not output.startswith(b"\\x89PNG"):
+        return JSONResponse({"error": "ADB did not return a valid PNG screenshot."}, status_code=502)
+    return Response(output, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@mcp.custom_route("/api/logs", methods=["GET"])
+async def api_logs(request):
+    output, error = adb_command("logcat", "-d", "-t", "200", timeout=20)
+    if output is None:
+        return JSONResponse({"error": error or "Device logs unavailable."}, status_code=503)
+    return JSONResponse({"logs": output.decode("utf-8", "replace")[-16000:]})
+
+
 @mcp.tool()
 def list_files() -> list[str]:
     """List APKs and project files available to the tester."""
     return [str(p.relative_to(ROOT)) for p in ROOT.rglob("*") if p.is_file()]
+
 
 @mcp.tool()
 def upload_apk(filename: str, apk_base64: str) -> str:
@@ -43,6 +118,7 @@ def upload_apk(filename: str, apk_base64: str) -> str:
         raise ValueError("APK exceeds the 500 MB upload limit.")
     path.write_bytes(raw)
     return f"Uploaded {filename} ({len(raw)} bytes). Run inspect_apk next."
+
 
 @mcp.tool()
 def inspect_apk(filename: str) -> str:
@@ -58,13 +134,13 @@ def inspect_apk(filename: str) -> str:
             names = z.namelist()
             checks.append("ZIP integrity: " + ("PASS" if bad is None else f"FAIL ({bad})"))
             checks.append(f"Entries: {len(names)}")
-            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\.dex', n))}")
+            checks.append(f"DEX files: {sum(1 for n in names if re.fullmatch(r'classes(?:[0-9]+)?\\.dex', n))}")
             abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and len(n.split("/")) > 2})
             checks.append("Native ABIs: " + (", ".join(abis) if abis else "none found"))
             manifest = "AndroidManifest.xml" in names
             checks.append("AndroidManifest.xml: " + ("present" if manifest else "MISSING"))
             if not manifest:
-                return "\n".join(checks)
+                return "\\n".join(checks)
     except Exception as e:
         return f"APK read failed: {type(e).__name__}: {e}"
     try:
@@ -81,16 +157,37 @@ def inspect_apk(filename: str) -> str:
         aapt = shutil.which("aapt") or shutil.which("aapt2")
         if aapt:
             checks.append(run([aapt, "dump", "badging", str(path)], 30))
-    checks.append("Device install/launch: NOT RUN (use android_device_status; an Android emulator/device must be attached).")
-    return "\n".join(checks)
+    checks.append("Device install/launch: NOT RUN (connect an authorized ADB device/emulator and use install_launch_test).")
+    return "\\n".join(checks)
+
 
 @mcp.tool()
 def android_device_status() -> str:
     """Check whether an Android device or emulator is attached through ADB."""
-    adb = shutil.which("adb")
-    if not adb:
-        return "ADB is not installed in this Codespace. Static APK inspection is available; live install/launch testing is not."
-    return run([adb, "devices", "-l"], 20)
+    output, error = adb_command("devices", "-l")
+    if output is None:
+        return error
+    return output.decode("utf-8", "replace")
+
+
+@mcp.tool()
+def device_screenshot() -> str:
+    """Capture the connected Android device/emulator screen and return it as base64 PNG."""
+    output, error = adb_command("exec-out", "screencap", "-p", timeout=20)
+    if output is None:
+        return error
+    if not output.startswith(b"\\x89PNG"):
+        return "ADB did not return a valid PNG screenshot."
+    return base64.b64encode(output).decode("ascii")
+
+
+@mcp.tool()
+def device_logcat(lines: int = 200) -> str:
+    """Read recent Android device logs; lines is clamped to 1..1000."""
+    count = max(1, min(int(lines), 1000))
+    output, error = adb_command("logcat", "-d", "-t", str(count), timeout=20)
+    return error if output is None else output.decode("utf-8", "replace")[-16000:]
+
 
 @mcp.tool()
 def install_launch_test(filename: str) -> str:
@@ -101,23 +198,26 @@ def install_launch_test(filename: str) -> str:
     adb = shutil.which("adb")
     if not adb:
         return "ADB is not installed. Live install/launch test unavailable; run inspect_apk for static checks."
-    devices = run([adb, "devices"], 20)
-    if "device\n" not in devices and "\tdevice" not in devices:
-        return "No authorized Android device/emulator detected.\n" + devices
-    install = run([adb, "install", "-r", str(path)], 180)
+    serial = os.environ.get("ANDROID_SERIAL")
+    prefix = [adb] + (["-s", serial] if serial else [])
+    devices = run(prefix + ["devices"], 20)
+    if "device\\n" not in devices and "\\tdevice" not in devices:
+        return "No authorized Android device/emulator detected.\\n" + devices
+    install = run(prefix + ["install", "-r", str(path)], 180)
     if "Success" not in install:
-        return "INSTALL FAILED\n" + install
+        return "INSTALL FAILED\\n" + install
     try:
         from androguard.core.apk import APK
         package = APK(str(path)).get_package()
         if not package:
             return "Install succeeded, but package name could not be read."
-        launch = run([adb, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], 45)
-        return "INSTALL SUCCEEDED\n" + launch
+        launch = run(prefix + ["shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"], 45)
+        return "INSTALL SUCCEEDED\\n" + launch
     except Exception as e:
-        return "Install succeeded; launch step failed to resolve package: " + str(e) + "\n" + install
+        return "Install succeeded; launch step failed to resolve package: " + str(e) + "\\n" + install
+
 
 print("Astra APK Tester MCP server starting")
 if os.environ.get("CODESPACE_NAME"):
-    print(f"Codespace URL: https://{os.environ['CODESPACE_NAME']}-8000.app.github.dev/")
+    print(f"Dashboard: https://{os.environ['CODESPACE_NAME']}-8000.app.github.dev/")
 mcp.run(transport="streamable-http")
