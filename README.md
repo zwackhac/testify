@@ -30,8 +30,20 @@ The dashboard can upload APK files, list the workspace APKs, and poll device scr
 
 Keep the Codespace and MCP endpoint private unless public access is specifically required. A public endpoint can expose APK inspection data, device screenshots and logs.
 
-## Cloud Android emulator connection
-Codespaces does not automatically include or provision an Android emulator. This project connects to an emulator hosted elsewhere through ADB over TCP.
+## Cloud Android emulator connection (Emuly)
+The dashboard can connect to Emuly's hosted Android phones through its API. Emuly provisions each Android phone in a Codespace on your GitHub account and uses your included Codespaces hours; it is not an unlimited free emulator.
+
+1. Sign in to [Emuly](https://emuly.xyz) with the same GitHub account that owns the Codespaces allowance.
+2. In Emuly, open Settings → Agents and create an agent key. Keep this key private.
+3. In the Codespace for this repository, add a secret named `EMULY_API_KEY` with that key. Optionally set `EMULY_BASE_URL` if using a compatible self-hosted Emuly server.
+4. Restart `python server.py` so the secret is available to the process.
+5. Open the port 8000 dashboard and choose **Refresh cloud phones**. Use **Create cloud phone** only when you are ready to spend Codespaces hours; the dashboard asks for confirmation before provisioning.
+6. Select a phone and use **Cloud screenshot** to view its Android screen.
+
+The Emuly integration currently supports listing phones, creating a phone, and retrieving a screenshot. APK install/launch and live interactive streaming through Emuly's API are follow-up integration work. Do not expose the Emuly API key in browser code or commit it to GitHub.
+
+### Alternative: external ADB host
+If you use a different emulator provider that exposes a reachable ADB-over-TCP endpoint, set `ANDROID_ADB_TARGET` to `host:port` in the Codespace environment. Do not expose an unauthenticated ADB port to the public internet.
 
 1. Provision an Android emulator with a provider/host that explicitly supports remote ADB access.
 2. Make its ADB endpoint reachable from the Codespace through a private network or authenticated tunnel. Do not expose an unauthenticated ADB port to the public internet.
