@@ -18,7 +18,7 @@ After starting the server, open the forwarded port 8000 URL in a browser. The da
 - A captured Android screen when a device/emulator is reachable.
 - Recent Android logcat output.
 
-The dashboard is a control/monitoring page; it does not run an APK inside the browser. APK execution still happens on an Android device or emulator through ADB.
+The dashboard can upload APK files, list the workspace APKs, and poll device screenshots about every 1.8 seconds while live preview is enabled. This is repeated screenshot capture, not a low-latency video stream or remote touch control. It does not run an APK inside the browser; APK execution still happens on an Android device or emulator through ADB.
 
 ## Run in GitHub Codespaces
 1. Create/open a Codespace for this repository.
