@@ -30,10 +30,18 @@ The dashboard can upload APK files, list the workspace APKs, and poll device scr
 
 Keep the Codespace and MCP endpoint private unless public access is specifically required. A public endpoint can expose APK inspection data, device screenshots and logs.
 
-## Live device/emulator requirements
-ADB must be installed and an authorized Android device/emulator must be reachable from the Codespace. If more than one device is attached, set `ANDROID_SERIAL` to the intended ADB serial before starting the server.
+## Cloud Android emulator connection
+Codespaces does not automatically include or provision an Android emulator. This project connects to an emulator hosted elsewhere through ADB over TCP.
 
-Codespaces does not automatically include an Android emulator. A phone connected to the same Wi-Fi is not automatically reachable from a cloud Codespace; a secure network path or tunnel is required. A cloud emulator can be used if it exposes an ADB connection that the Codespace can reach. The dashboard reports unavailable status rather than pretending live preview is working.
+1. Provision an Android emulator with a provider/host that explicitly supports remote ADB access.
+2. Make its ADB endpoint reachable from the Codespace through a private network or authenticated tunnel. Do not expose an unauthenticated ADB port to the public internet.
+3. In the Codespace, set the environment variable `ANDROID_ADB_TARGET` to the emulator endpoint in `host:port` format. Store it as a Codespaces secret when possible; restart the server after changing environment variables.
+4. Install ADB if needed, start `python server.py`, then use **Connect cloud emulator** in the dashboard.
+5. The configured endpoint is selected automatically for screenshot, logcat and APK install/launch operations. Use **Disconnect** to close the ADB connection.
+
+For a manually attached device or a different ADB serial, set `ANDROID_SERIAL`; it takes precedence over `ANDROID_ADB_TARGET` for device commands. ADB connections require the emulator provider's network, firewall and authentication setup. A normal phone on the same Wi-Fi is not automatically reachable from a cloud Codespace.
+
+The dashboard connection controls only connect to a configured endpoint; they do not create or rent an emulator. Emulator hosting may require a separate provider account or paid service.
 
 ## Safety
 Only upload APKs you have permission to analyze. Treat screenshots, logs and the MCP endpoint as private.
