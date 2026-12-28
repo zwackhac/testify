@@ -80,7 +80,7 @@ async def api_emulator_connect(request):
     target = os.environ.get("ANDROID_ADB_TARGET", "").strip()
     if not target:
         return JSONResponse({"ok": False, "error": "Set ANDROID_ADB_TARGET to your cloud emulator ADB address (host:port) in Codespaces secrets or environment."}, status_code=400)
-    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}", target):
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}", target):
         return JSONResponse({"ok": False, "error": "ANDROID_ADB_TARGET must be a host:port or [IPv6]:port address."}, status_code=400)
     port = int(target.rsplit(":", 1)[1])
     if not 1 <= port <= 65535:
