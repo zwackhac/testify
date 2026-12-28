@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Astra APK Tester</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#0b1020;color:#e8edf7}
+*{box-sizing:border-box}body{margin:0;padding:22px;max-width:1100px;margin-inline:auto}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:1.55rem;margin:0}p{color:#9eabc2}.tag{border:1px solid #33415f;border-radius:99px;padding:6px 10px;font-size:.8rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:18px}
+section{background:#131b2e;border:1px solid #26334d;border-radius:14px;padding:16px;min-width:0}
+h2{font-size:1rem;margin:0 0 12px}.muted{color:#9eabc2;font-size:.88rem}
+button{background:#263b60;color:#fff;border:0;border-radius:9px;padding:9px 13px;font:inherit;cursor:pointer}
+.status{font-weight:600}.ok{color:#70d6a1}.bad{color:#ff9b9b}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;background:#090e19;padding:12px;border-radius:9px;font-size:.78rem}
+#screen{display:block;width:100%;max-height:650px;object-fit:contain;background:#080b12;border-radius:9px;min-height:170px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.file{padding:9px 0;border-bottom:1px solid #26334d;overflow-wrap:anywhere}.file:last-child{border:0}
+</style>
+</head>
+<body>
+<header><div><h1>Astra APK Tester</h1><p>APK inspection · browser dashboard · Android live device view</p></div><span class="tag">MCP + Web</span></header>
+<div class="grid">
+<section><h2>Android connection</h2><div id="connection" class="status">Checking ADB…</div><p id="detail" class="muted">Checking connected devices and emulators.</p><div class="actions"><button onclick="refreshStatus()">Refresh status</button><button onclick="refreshScreen()">Capture screen</button></div><p class="muted">For a real device or cloud emulator, ADB must be installed and the device must be authorized/reachable by this Codespace. Set ANDROID_SERIAL when more than one device is attached.</p></section>
+<section><h2>APK workspace</h2><div id="files" class="muted">Loading APKs…</div><div class="actions"><button onclick="refreshFiles()">Refresh files</button></div><p class="muted">Upload and inspect APKs using the Astra APK Tester tools in ChatGPT. This dashboard does not execute APKs inside the browser.</p></section>
+<section><h2>Live Android screen</h2><img id="screen" alt="Android device screenshot will appear here"><p id="screenHint" class="muted">No screenshot captured yet.</p></section>
+<section><h2>Recent Android logs</h2><div class="actions"><button onclick="refreshLogs()">Load logcat</button></div><pre id="logs">Logs have not been loaded.</pre></section>
+</div>
+<script>
+async function refreshStatus(){const el=document.getElementById('connection'),detail=document.getElementById('detail');el.textContent='Checking…';try{const r=await fetch('/api/status',{cache:'no-store'}),d=await r.json();el.textContent=d.connected?'Connected':'Not connected';el.className='status '+(d.connected?'ok':'bad');detail.textContent=d.message+(d.devices&&d.devices.length?' · '+d.devices.map(x=>x.serial+' ['+x.state+']').join(', '):'');}catch(e){el.textContent='Status unavailable';el.className='status bad';detail.textContent=String(e)}}
+async function refreshFiles(){const el=document.getElementById('files');try{const d=await(await fetch('/api/apks',{cache:'no-store'})).json();el.innerHTML=d.apks.length?d.apks.map(f=>'<div class="file">'+escapeHtml(f.name)+' <span class="muted">('+formatBytes(f.bytes)+')</span></div>').join(''):'No APK uploaded yet.';}catch(e){el.textContent='Could not load APK list: '+e}}
+async function refreshScreen(){const img=document.getElementById('screen'),hint=document.getElementById('screenHint');hint.textContent='Capturing…';try{const r=await fetch('/api/screenshot?ts='+Date.now(),{cache:'no-store'});if(!r.ok){const d=await r.json();throw Error(d.error||r.statusText)}const blob=await r.blob();img.src=URL.createObjectURL(blob);hint.textContent='Latest device screenshot · '+new Date().toLocaleTimeString();}catch(e){hint.textContent='Live screen unavailable: '+e.message}}
+async function refreshLogs(){const el=document.getElementById('logs');el.textContent='Loading…';try{const r=await fetch('/api/logs',{cache:'no-store'}),d=await r.json();el.textContent=d.logs||d.error||'No logs returned.';}catch(e){el.textContent=String(e)}}
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function formatBytes(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'}
+refreshStatus();refreshFiles();setInterval(refreshStatus,10000);
+</script>
+</body></html>
